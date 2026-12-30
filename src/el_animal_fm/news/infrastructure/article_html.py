@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urljoin, urlparse
 
@@ -209,17 +208,3 @@ def get_image_data(
         "has_image": bool(main_image_url or imgs),
         "image_count": image_count,
     }
-
-
-def save_raw_html(
-    raw_html_dir: Path,
-    url: str,
-    html: str,
-    *,
-    get_slug_value: Callable[[str], str],
-) -> str:
-    slug = get_slug_value(url) or "article"
-    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", slug)[:120]
-    path = raw_html_dir / f"{safe_slug}.html"
-    path.write_text(html, encoding="utf-8")
-    return str(path)

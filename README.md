@@ -59,7 +59,7 @@ El objetivo es convertir informacion periodistica y financiera en datasets audit
 Para eso el proyecto hace lo siguiente:
 
 1. Descarga noticias diarias desde BioBioChile y El Mostrador.
-2. Guarda HTML crudo para auditoria.
+2. Procesa el HTML en memoria y conserva la URL original en `raw.url`.
 3. Extrae campos estructurados por noticia: titulo, bajada, cuerpo, fecha, seccion, autor, enlaces, imagenes y metadatos tecnicos.
 4. Normaliza encoding, HTML residual y ruido editorial.
 5. Unifica las noticias en un corpus comun.
@@ -151,8 +151,8 @@ Hay tres capas conceptuales:
 
 | Script | Funcion | Entrada principal | Salida principal |
 | --- | --- | --- | --- |
-| `01_biobio_download.py` | Descarga noticias de BioBioChile por fecha o rango. | BioBioChile: sitemaps, Lo Ultimo, categorias y APIs de paginacion. | `biobio/DD_MM_YYYY/noticias_dia.txt` y HTML crudo. |
-| `02_mostrador_download.py` | Descarga noticias de El Mostrador por fecha o rango. | El Mostrador: home, `/dia/`, secciones, paginaciones y sitemaps. | `mostrador/DD_MM_YYYY/noticias_dia.txt` y HTML crudo. |
+| `01_biobio_download.py` | Descarga noticias de BioBioChile por fecha o rango. | BioBioChile: sitemaps, Lo Ultimo, categorias y APIs de paginacion. | `biobio/DD_MM_YYYY/noticias_dia.txt`. |
+| `02_mostrador_download.py` | Descarga noticias de El Mostrador por fecha o rango. | El Mostrador: home, `/dia/`, secciones, paginaciones y sitemaps. | `mostrador/DD_MM_YYYY/noticias_dia.txt`. |
 | `03_normalizador_noticias.py` | Repara texto, limpia ruido y recalcula metricas. | `noticias_dia.txt` por medio y fecha. | Archivo normalizado y respaldo `.bak`. |
 | `04_unificador_noticias_diccionario.py` | Reduce y unifica noticias en un corpus comun. | Carpetas `biobio/` y `mostrador/`. | `noticias_unificadas.txt`. |
 | `05_creador_diccionario_adicional.py` | Extrae candidatos de diccionario desde el corpus. | `noticias_unificadas.txt`. | `candidatos_diccionario.json`. |
@@ -378,7 +378,6 @@ Salida diaria:
 
 ```text
 biobio/DD_MM_YYYY/noticias_dia.txt
-biobio/DD_MM_YYYY/html/*.html
 ```
 
 ### `02_mostrador_download.py`
@@ -401,7 +400,6 @@ Salida diaria:
 
 ```text
 mostrador/DD_MM_YYYY/noticias_dia.txt
-mostrador/DD_MM_YYYY/html/*.html
 ```
 
 ### Formato de `noticias_dia.txt`
@@ -428,7 +426,9 @@ Cada archivo diario es JSON:
 
 `raw` contiene campos observables de la noticia: URL, fecha, hora, titulo, subtitulo, resumen, cuerpo, autor, seccion, indicadores de contenido, enlaces relacionados e imagenes cuando se detectan.
 
-`technical` conserva auditoria: codigo HTTP, tipo de contenido, HTML local, version del parser, estado de parsing, errores y fuentes de descubrimiento.
+`technical` conserva auditoria: codigo HTTP, tipo de contenido, version del parser, estado de parsing, errores y fuentes de descubrimiento.
+
+En nuevas descargas, `technical.html_raw_path` queda vacío. Los HTML históricos se conservan. Para recuperar el HTML se necesita que la URL original siga disponible.
 
 ### `03_normalizador_noticias.py`
 
@@ -1243,16 +1243,12 @@ el_animal_FM/
 |       +-- noticias_dia.txt
 |       +-- noticias_dia.txt.bak
 |       +-- noticias_dia_enriquecidas.txt
-|       +-- html/
-|           +-- *.html
 +-- mostrador/
 |   +-- resumen_descarga_*.txt
 |   +-- DD_MM_YYYY/
 |       +-- noticias_dia.txt
 |       +-- noticias_dia.txt.bak
 |       +-- noticias_dia_enriquecidas.txt
-|       +-- html/
-|           +-- *.html
 +-- features_summary/
 |   +-- resumen_enriquecimiento_*.json
 +-- downloads/
