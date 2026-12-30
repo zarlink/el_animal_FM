@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import os
 from typing import Any
 
 RANDOM_SEED = 42
+FUND_DATA_SOURCE = os.environ.get("FUND_DATA_SOURCE", "sqlite").strip().lower()
 
 # Escenarios operativos para CLI. "legacy" conserva las modalidades anteriores.
 # El desfase de publicación se expresa en días calendario; el retiro, en hábiles.

@@ -4,6 +4,7 @@ from collections.abc import Sequence
 import codecs
 import json
 import os
+import sqlite3
 import sys
 from datetime import date
 
@@ -39,8 +40,9 @@ class _DateCheck(QThread):
 class MainWindow(QMainWindow):
     """Main shell for the El Animal FM desktop dashboard."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, db_connection: sqlite3.Connection | None = None) -> None:
         super().__init__()
+        self.db_connection = db_connection
 
         self.setWindowTitle("El Animal FM Dashboard")
         self.resize(1440, 900)

@@ -159,7 +159,7 @@ Hay tres capas conceptuales:
 | `06_enriquecer_noticias.py` | Aplica diccionarios, candidatos y reglas heuristicas. | `noticias_dia.txt`, `diccionarios/`, `candidatos_diccionario.json`. | `noticias_dia_enriquecidas.txt` y resumenes. |
 | `07_download_biobio_from_google.py` | Herramienta auxiliar para recuperar BioBio historico via Google. | Google + parser de `01`. | Actualiza `biobio/DD_MM_YYYY/noticias_dia.txt`. |
 | `08_descarga_fondos_mutuos.py` | Descarga cartolas diarias de fondos desde CMF. | CMF, rango de fechas, fondo y CAPTCHA manual. | `downloads/<fondo>/*.txt` y resumen CMF. |
-| `09_xgboost_prediction.py` | Wrapper del predictor modular XGBoost por fondo. | `noticias_dia_enriquecidas.txt` + `downloads/`. | Modelos, datasets, predicciones, importancia y reportes. |
+| `09_xgboost_prediction.py` | Wrapper del predictor modular XGBoost por fondo. | `noticias_dia_enriquecidas.txt` y la vista SQLite `valores_cuota`. | Modelos, datasets, predicciones, importancia y reportes. |
 | `10_graficos_xgboost.py` | Grafica reportes JSON generados por `09`. | `xgboost_outputs/reports/*.json`. | `xgboost_outputs/report_charts/*.png`. |
 
 ---
@@ -664,7 +664,7 @@ Responsabilidades principales:
 | `prediction/application/config/prediction_config.py` | Define fondos, horizontes, series preferidas, presets, parametros XGBoost y espacios Optuna. |
 | `prediction/application/config/runtime_config.py` | Convierte argumentos CLI y presets en configuracion efectiva por fondo. |
 | `prediction/application/features/news_feature_builder.py` | Lee noticias enriquecidas y construye matriz diaria de features noticiosas. |
-| `prediction/application/features/fund_series_loader.py` | Lee archivos CMF, filtra RUN, escoge serie y arma serie de valor cuota. |
+| `prediction/application/features/fund_series_loader.py` | Lee cuotas desde SQLite o TXT y selecciona la serie de cada RUN. |
 | `prediction/application/features/fund_feature_builder.py` | Calcula features financieras y targets futuros. |
 | `prediction/application/features/dataset_builder.py` | Une features de fondos y noticias en el dataset final por fondo. |
 | `prediction/application/xgboost/xgb_params.py` | Parametros base, overrides, candidatos y sugerencias Optuna. |
@@ -684,8 +684,20 @@ Esta division permite que los reentrenamientos periodicos se concentren en `conf
 ```text
 biobio/DD_MM_YYYY/noticias_dia_enriquecidas.txt
 mostrador/DD_MM_YYYY/noticias_dia_enriquecidas.txt
-downloads/<carpeta_fondo>/*.txt
+database/el_animal.db
 ```
+
+El predictor consulta la vista `valores_cuota` en modo de solo lectura. El script
+`17_migrar_valores_cuota.py` importa el historial de `downloads/` y el descargador
+`08` incorpora las nuevas descargas. Si falta la base o la vista, el predictor
+informa el error. La selección de serie usa el historial completo y el rango de
+fechas solicitado incluye ambos extremos.
+
+Para comparar con el lector anterior, antepone `FUND_DATA_SOURCE=txt` al comando
+habitual de entrenamiento. Al omitir esa variable se usa `sqlite`. El valor
+vigente corresponde al archivo con fecha de modificación más reciente para cada
+RUN, serie y día. Una revisión posterior puede cambiar las métricas históricas.
+La vista no reconstruye qué versión estaba disponible en cada fecha de decisión.
 
 La constante interna `NEWS_FILE_NAME` apunta a:
 
@@ -699,7 +711,7 @@ Por eso no basta con descargar noticias: hay que correr `06` antes de entrenar.
 
 `09` usa una configuracion propia, alineada con las descargas CMF:
 
-| Fondo en `09` | RUN_FM | Carpeta esperada | Etiqueta | Horizonte |
+| Fondo en `09` | RUN_FM | Carpeta del modo TXT | Etiqueta | Horizonte |
 | --- | --- | --- | --- | --- |
 | `crecimiento_balanceado_dia` | `10063` | `10063_crecimiento_balanceado` | Crecimiento Balanceado, noticias del día | 4 dias habiles |
 | `national_equity_dia` | `8305` | `8305_national_equity` | National Equity, noticias del día | 2 dias habiles |

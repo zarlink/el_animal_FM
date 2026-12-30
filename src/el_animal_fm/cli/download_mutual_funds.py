@@ -36,7 +36,7 @@ def main() -> None:
     parser.add_argument("--gui", action="store_true", help="Solicita CAPTCHA mediante eventos para la interfaz gráfica.")
     parser.add_argument("--skip-existing", action="store_true")
     parser.add_argument("--sleep-between-ranges", type=float, default=1.0)
-    parser.add_argument("--base-dir", default=".", help="Directorio base para downloads, captcha y debug.")
+    parser.add_argument("--base-dir", default=str(Path(__file__).resolve().parents[3]), help="Directorio base para downloads, database, captcha y debug.")
 
     parser.add_argument(
         "--fund",
