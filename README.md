@@ -159,7 +159,7 @@ Hay tres capas conceptuales:
 | `06_enriquecer_noticias.py` | Aplica diccionarios, candidatos y reglas heuristicas. | `noticias_dia.txt`, `diccionarios/`, `candidatos_diccionario.json`. | `noticias_dia_enriquecidas.txt` y resumenes. |
 | `07_download_biobio_from_google.py` | Herramienta auxiliar para recuperar BioBio historico via Google. | Google + parser de `01`. | Actualiza `biobio/DD_MM_YYYY/noticias_dia.txt`. |
 | `08_descarga_fondos_mutuos.py` | Descarga cartolas diarias de fondos desde CMF. | CMF, rango de fechas, fondo y CAPTCHA manual. | `downloads/<fondo>/*.txt` y resumen CMF. |
-| `09_xgboost_prediction.py` | Wrapper del predictor modular XGBoost por fondo. | `noticias_dia_enriquecidas.txt` y la vista SQLite `valores_cuota`. | Modelos, datasets, predicciones, importancia y reportes. |
+| `09_xgboost_prediction.py` | Wrapper del predictor modular XGBoost por fondo. | SQLite con noticias enriquecidas y la vista `valores_cuota`. | Modelos, datasets, predicciones, importancia y reportes. |
 | `10_graficos_xgboost.py` | Grafica reportes JSON generados por `09`. | `xgboost_outputs/reports/*.json`. | `xgboost_outputs/report_charts/*.png`. |
 
 ---
@@ -679,13 +679,21 @@ Esta division permite que los reentrenamientos periodicos se concentren en `conf
 
 ### 10.2 Entradas requeridas
 
-`09` espera que existan:
+Por defecto, el predictor y la fecha disponible en el dashboard leen las cuotas y
+las noticias enriquecidas desde `database/el_animal.db` en modo de solo lectura.
 
-```text
-biobio/DD_MM_YYYY/noticias_dia_enriquecidas.txt
-mostrador/DD_MM_YYYY/noticias_dia_enriquecidas.txt
-database/el_animal.db
-```
+Después de descargar, normalizar y enriquecer noticias con el paso 06, ejecuta
+`python3 16_migrar_noticias.py` para incorporar los archivos a SQLite antes de
+entrenar o predecir. El predictor selecciona un enriquecimiento por artículo con
+la fecha de procesamiento más reciente. Si hay empate, elige el mayor rowid.
+Los artículos sin enriquecimiento quedan fuera. El corte parcial incluye la hora
+límite y excluye artículos sin hora. El contador de citas se obtiene del texto
+limpio siguiendo la regla de normalización para corregir metadatos antiguos.
+
+Para comparar con los archivos diarios, antepone `NEWS_DATA_SOURCE=txt` al
+comando habitual o define la variable antes de abrir el dashboard. Esta opción
+es independiente de `FUND_DATA_SOURCE`. Si el rango completo carece de noticias
+enriquecidas en SQLite, el predictor informa el error sin cambiar de origen.
 
 El predictor consulta la vista `valores_cuota` en modo de solo lectura. El script
 `17_migrar_valores_cuota.py` importa el historial de `downloads/` y el descargador
@@ -698,14 +706,6 @@ habitual de entrenamiento. Al omitir esa variable se usa `sqlite`. El valor
 vigente corresponde al archivo con fecha de modificación más reciente para cada
 RUN, serie y día. Una revisión posterior puede cambiar las métricas históricas.
 La vista no reconstruye qué versión estaba disponible en cada fecha de decisión.
-
-La constante interna `NEWS_FILE_NAME` apunta a:
-
-```text
-noticias_dia_enriquecidas.txt
-```
-
-Por eso no basta con descargar noticias: hay que correr `06` antes de entrenar.
 
 ### 10.3 Fondos modelados
 
@@ -765,7 +765,7 @@ Preferencias actuales:
 
 #### Features de noticias
 
-`09` convierte cada `noticias_dia_enriquecidas.txt` en una matriz diaria. Por cada articulo, extrae variables numericas desde:
+`09` agrupa las noticias enriquecidas por medio y fecha de publicación para construir la matriz diaria. Por cada articulo, extrae variables numericas desde:
 
 * Conteo total de noticias y conteo por fuente.
 * Banderas del `raw`: seccion economia, mercado, nacional, internacional, opinion, agencia, etc.

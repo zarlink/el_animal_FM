@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from datetime import date
 from pathlib import Path
 
 from el_animal_fm.news.application.normalization.normalize_news_files import (
@@ -9,6 +10,7 @@ from el_animal_fm.news.application.normalization.normalize_news_files import (
     process_file,
 )
 from el_animal_fm.news.application.shared.news_file_collection import DEFAULT_NEWS_FILE_NAMES, find_news_files
+from el_animal_fm.news.infrastructure.dates import date_from_dir_name
 from el_animal_fm.news.infrastructure.article_integrity import assert_unique_daily_files
 
 
@@ -39,7 +41,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input-name", default=None, help="Nombre del archivo diario de entrada.")
     parser.add_argument("--output-name", default=None, help="Nombre del archivo alternativo de salida.")
     parser.add_argument("--progress-json", action="store_true", help="Emite contadores de archivos para la interfaz.")
+    parser.add_argument("--desde-fuente", action="append", default=[], metavar="MEDIO=AAAA-MM-DD",
+                        help="Primera fecha incluida para un medio. Se puede repetir por fuente.")
     args = parser.parse_args(argv)
+    inicios = {}
+    for limite in args.desde_fuente:
+        medio, _, fecha = limite.partition("=")
+        if medio not in args.media:
+            parser.error(f"Fuente no seleccionada para normalizar — {medio}")
+        try:
+            inicios[medio] = date.fromisoformat(fecha)
+        except ValueError:
+            parser.error(f"Fecha inicial inválida — {limite}")
     for name in (args.input_name, args.output_name):
         if name is not None and (not name.strip() or Path(name).name != name or name in {".", ".."}):
             parser.error("Los archivos de entrada y salida deben ser nombres sin directorios.")
@@ -57,6 +70,11 @@ def main(argv: list[str] | None = None) -> int:
     file_names = (args.input_name,) if args.input_name else DEFAULT_NEWS_FILE_NAMES
     files = find_news_files(base_dir, args.media, file_names=file_names)
     assert_unique_daily_files(files)
+    if inicios:
+        for medio, inicio in inicios.items():
+            print(f"{medio} — desde {inicio:%d-%m-%Y} inclusive")
+        files = [path for path in files if date_from_dir_name(path.parent.name)
+                 >= inicios.get(path.parent.parent.name, date.min)]
     global_total = len(files)
     global_ok = 0
     print(f"Archivos encontrados: {global_total}")

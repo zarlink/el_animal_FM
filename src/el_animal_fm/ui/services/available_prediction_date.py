@@ -4,8 +4,9 @@ import json
 from datetime import date
 
 from el_animal_fm.news.infrastructure.dates import today_chile
-from el_animal_fm.prediction.application.config.prediction_config import FUND_CONFIG
+from el_animal_fm.prediction.application.config.prediction_config import FUND_CONFIG, NEWS_DATA_SOURCE
 from el_animal_fm.prediction.application.features.fund_series_loader import load_fund_data
+from el_animal_fm.prediction.infrastructure.enriched_news import common_news_dates
 from el_animal_fm.prediction.infrastructure.output_paths import NEWS_FILE_NAME, NEWS_SOURCES
 
 
@@ -24,6 +25,13 @@ def latest_available_prediction_date() -> date:
         if not days:
             raise ValueError(f"{config['label']}: sin valores CMF válidos.")
         common = days if common is None else common & days
+    if NEWS_DATA_SOURCE == "sqlite":
+        available = (common or set()) & common_news_dates(NEWS_SOURCES)
+        if not available:
+            raise ValueError("Sin fecha común en SQLite con cuotas y noticias enriquecidas de ambos medios.")
+        return max(available)
+    if NEWS_DATA_SOURCE != "txt":
+        raise ValueError("NEWS_DATA_SOURCE debe ser sqlite o txt")
     for day in sorted(common or (), reverse=True):
         valid = True
         for folder in NEWS_SOURCES.values():

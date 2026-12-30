@@ -174,6 +174,10 @@ def clean_string_list(value: Any) -> list[str]:
     return cleaned_items
 
 
+def normalized_quote_count(text: str) -> int:
+    return text.count("“") + text.count("”")
+
+
 def normalize_article(article: dict[str, Any]) -> dict[str, Any]:
     raw = article.get("raw", {})
 
@@ -196,7 +200,7 @@ def normalize_article(article: dict[str, Any]) -> dict[str, Any]:
     raw["paragraph_count"] = len(paragraphs)
     raw["body_length_chars"] = len(body_text_clean)
     raw["body_length_words"] = len(body_text_clean.split())
-    raw["quote_count"] = body_text_clean.count("“") + body_text_clean.count("”")
+    raw["quote_count"] = normalized_quote_count(body_text_clean)
 
     article["raw"] = raw
     return article
