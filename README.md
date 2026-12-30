@@ -59,7 +59,7 @@ El objetivo es convertir informacion periodistica y financiera en datasets audit
 Para eso el proyecto hace lo siguiente:
 
 1. Descarga noticias diarias desde BioBioChile y El Mostrador.
-2. Guarda HTML crudo para auditoria.
+2. Procesa el HTML en memoria y conserva la URL original en `raw.url`.
 3. Extrae campos estructurados por noticia: titulo, bajada, cuerpo, fecha, seccion, autor, enlaces, imagenes y metadatos tecnicos.
 4. Normaliza encoding, HTML residual y ruido editorial.
 5. Unifica las noticias en un corpus comun.
@@ -151,15 +151,15 @@ Hay tres capas conceptuales:
 
 | Script | Funcion | Entrada principal | Salida principal |
 | --- | --- | --- | --- |
-| `01_biobio_download.py` | Descarga noticias de BioBioChile por fecha o rango. | BioBioChile: sitemaps, Lo Ultimo, categorias y APIs de paginacion. | `biobio/DD_MM_YYYY/noticias_dia.txt` y HTML crudo. |
-| `02_mostrador_download.py` | Descarga noticias de El Mostrador por fecha o rango. | El Mostrador: home, `/dia/`, secciones, paginaciones y sitemaps. | `mostrador/DD_MM_YYYY/noticias_dia.txt` y HTML crudo. |
+| `01_biobio_download.py` | Descarga noticias de BioBioChile por fecha o rango. | BioBioChile: sitemaps, Lo Ultimo, categorias y APIs de paginacion. | `biobio/DD_MM_YYYY/noticias_dia.txt`. |
+| `02_mostrador_download.py` | Descarga noticias de El Mostrador por fecha o rango. | El Mostrador: home, `/dia/`, secciones, paginaciones y sitemaps. | `mostrador/DD_MM_YYYY/noticias_dia.txt`. |
 | `03_normalizador_noticias.py` | Repara texto, limpia ruido y recalcula metricas. | `noticias_dia.txt` por medio y fecha. | Archivo normalizado y respaldo `.bak`. |
 | `04_unificador_noticias_diccionario.py` | Reduce y unifica noticias en un corpus comun. | Carpetas `biobio/` y `mostrador/`. | `noticias_unificadas.txt`. |
 | `05_creador_diccionario_adicional.py` | Extrae candidatos de diccionario desde el corpus. | `noticias_unificadas.txt`. | `candidatos_diccionario.json`. |
 | `06_enriquecer_noticias.py` | Aplica diccionarios, candidatos y reglas heuristicas. | `noticias_dia.txt`, `diccionarios/`, `candidatos_diccionario.json`. | `noticias_dia_enriquecidas.txt` y resumenes. |
 | `07_download_biobio_from_google.py` | Herramienta auxiliar para recuperar BioBio historico via Google. | Google + parser de `01`. | Actualiza `biobio/DD_MM_YYYY/noticias_dia.txt`. |
 | `08_descarga_fondos_mutuos.py` | Descarga cartolas diarias de fondos desde CMF. | CMF, rango de fechas, fondo y CAPTCHA manual. | `downloads/<fondo>/*.txt` y resumen CMF. |
-| `09_xgboost_prediction.py` | Wrapper del predictor modular XGBoost por fondo. | `noticias_dia_enriquecidas.txt` + `downloads/`. | Modelos, datasets, predicciones, importancia y reportes. |
+| `09_xgboost_prediction.py` | Wrapper del predictor modular XGBoost por fondo. | SQLite con noticias enriquecidas y la vista `valores_cuota`. | Modelos, datasets, predicciones, importancia y reportes. |
 | `10_graficos_xgboost.py` | Grafica reportes JSON generados por `09`. | `xgboost_outputs/reports/*.json`. | `xgboost_outputs/report_charts/*.png`. |
 
 ---
@@ -378,7 +378,6 @@ Salida diaria:
 
 ```text
 biobio/DD_MM_YYYY/noticias_dia.txt
-biobio/DD_MM_YYYY/html/*.html
 ```
 
 ### `02_mostrador_download.py`
@@ -401,7 +400,6 @@ Salida diaria:
 
 ```text
 mostrador/DD_MM_YYYY/noticias_dia.txt
-mostrador/DD_MM_YYYY/html/*.html
 ```
 
 ### Formato de `noticias_dia.txt`
@@ -428,7 +426,9 @@ Cada archivo diario es JSON:
 
 `raw` contiene campos observables de la noticia: URL, fecha, hora, titulo, subtitulo, resumen, cuerpo, autor, seccion, indicadores de contenido, enlaces relacionados e imagenes cuando se detectan.
 
-`technical` conserva auditoria: codigo HTTP, tipo de contenido, HTML local, version del parser, estado de parsing, errores y fuentes de descubrimiento.
+`technical` conserva auditoria: codigo HTTP, tipo de contenido, version del parser, estado de parsing, errores y fuentes de descubrimiento.
+
+En nuevas descargas, `technical.html_raw_path` queda vacío. Los HTML históricos se conservan. Para recuperar el HTML se necesita que la URL original siga disponible.
 
 ### `03_normalizador_noticias.py`
 
@@ -664,7 +664,7 @@ Responsabilidades principales:
 | `prediction/application/config/prediction_config.py` | Define fondos, horizontes, series preferidas, presets, parametros XGBoost y espacios Optuna. |
 | `prediction/application/config/runtime_config.py` | Convierte argumentos CLI y presets en configuracion efectiva por fondo. |
 | `prediction/application/features/news_feature_builder.py` | Lee noticias enriquecidas y construye matriz diaria de features noticiosas. |
-| `prediction/application/features/fund_series_loader.py` | Lee archivos CMF, filtra RUN, escoge serie y arma serie de valor cuota. |
+| `prediction/application/features/fund_series_loader.py` | Lee cuotas desde SQLite o TXT y selecciona la serie de cada RUN. |
 | `prediction/application/features/fund_feature_builder.py` | Calcula features financieras y targets futuros. |
 | `prediction/application/features/dataset_builder.py` | Une features de fondos y noticias en el dataset final por fondo. |
 | `prediction/application/xgboost/xgb_params.py` | Parametros base, overrides, candidatos y sugerencias Optuna. |
@@ -679,27 +679,39 @@ Esta division permite que los reentrenamientos periodicos se concentren en `conf
 
 ### 10.2 Entradas requeridas
 
-`09` espera que existan:
+Por defecto, el predictor y la fecha disponible en el dashboard leen las cuotas y
+las noticias enriquecidas desde `database/el_animal.db` en modo de solo lectura.
 
-```text
-biobio/DD_MM_YYYY/noticias_dia_enriquecidas.txt
-mostrador/DD_MM_YYYY/noticias_dia_enriquecidas.txt
-downloads/<carpeta_fondo>/*.txt
-```
+Después de descargar, normalizar y enriquecer noticias con el paso 06, ejecuta
+`python3 16_migrar_noticias.py` para incorporar los archivos a SQLite antes de
+entrenar o predecir. El predictor selecciona un enriquecimiento por artículo con
+la fecha de procesamiento más reciente. Si hay empate, elige el mayor rowid.
+Los artículos sin enriquecimiento quedan fuera. El corte parcial incluye la hora
+límite y excluye artículos sin hora. El contador de citas se obtiene del texto
+limpio siguiendo la regla de normalización para corregir metadatos antiguos.
 
-La constante interna `NEWS_FILE_NAME` apunta a:
+Para comparar con los archivos diarios, antepone `NEWS_DATA_SOURCE=txt` al
+comando habitual o define la variable antes de abrir el dashboard. Esta opción
+es independiente de `FUND_DATA_SOURCE`. Si el rango completo carece de noticias
+enriquecidas en SQLite, el predictor informa el error sin cambiar de origen.
 
-```text
-noticias_dia_enriquecidas.txt
-```
+El predictor consulta la vista `valores_cuota` en modo de solo lectura. El script
+`17_migrar_valores_cuota.py` importa el historial de `downloads/` y el descargador
+`08` incorpora las nuevas descargas. Si falta la base o la vista, el predictor
+informa el error. La selección de serie usa el historial completo y el rango de
+fechas solicitado incluye ambos extremos.
 
-Por eso no basta con descargar noticias: hay que correr `06` antes de entrenar.
+Para comparar con el lector anterior, antepone `FUND_DATA_SOURCE=txt` al comando
+habitual de entrenamiento. Al omitir esa variable se usa `sqlite`. El valor
+vigente corresponde al archivo con fecha de modificación más reciente para cada
+RUN, serie y día. Una revisión posterior puede cambiar las métricas históricas.
+La vista no reconstruye qué versión estaba disponible en cada fecha de decisión.
 
 ### 10.3 Fondos modelados
 
 `09` usa una configuracion propia, alineada con las descargas CMF:
 
-| Fondo en `09` | RUN_FM | Carpeta esperada | Etiqueta | Horizonte |
+| Fondo en `09` | RUN_FM | Carpeta del modo TXT | Etiqueta | Horizonte |
 | --- | --- | --- | --- | --- |
 | `crecimiento_balanceado_dia` | `10063` | `10063_crecimiento_balanceado` | Crecimiento Balanceado, noticias del día | 4 dias habiles |
 | `national_equity_dia` | `8305` | `8305_national_equity` | National Equity, noticias del día | 2 dias habiles |
@@ -753,7 +765,7 @@ Preferencias actuales:
 
 #### Features de noticias
 
-`09` convierte cada `noticias_dia_enriquecidas.txt` en una matriz diaria. Por cada articulo, extrae variables numericas desde:
+`09` agrupa las noticias enriquecidas por medio y fecha de publicación para construir la matriz diaria. Por cada articulo, extrae variables numericas desde:
 
 * Conteo total de noticias y conteo por fuente.
 * Banderas del `raw`: seccion economia, mercado, nacional, internacional, opinion, agencia, etc.
@@ -1243,16 +1255,12 @@ el_animal_FM/
 |       +-- noticias_dia.txt
 |       +-- noticias_dia.txt.bak
 |       +-- noticias_dia_enriquecidas.txt
-|       +-- html/
-|           +-- *.html
 +-- mostrador/
 |   +-- resumen_descarga_*.txt
 |   +-- DD_MM_YYYY/
 |       +-- noticias_dia.txt
 |       +-- noticias_dia.txt.bak
 |       +-- noticias_dia_enriquecidas.txt
-|       +-- html/
-|           +-- *.html
 +-- features_summary/
 |   +-- resumen_enriquecimiento_*.json
 +-- downloads/

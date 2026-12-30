@@ -87,7 +87,6 @@ class NewsEnrichmentView(QWidget):
         body.addWidget(self._field_label("ARCHIVO DE ENTRADA"))
         self._normal_input = self._line_edit(DEFAULT_INPUT_NAME)
         body.addWidget(self._normal_input)
-        body.addWidget(self._field_label("TODOS LOS DIAS DESCARGADOS"))
 
         self._normal_overwrite = overwrite = self._checkbox("SOBRESCRIBIR ORIGINAL", checked=True)
         body.addWidget(overwrite)
@@ -113,6 +112,23 @@ class NewsEnrichmentView(QWidget):
         self._normal_status = self._field_label("PENDIENTE")
         body.addWidget(self._normal_status)
         body.addLayout(stats)
+        body.addWidget(self._field_label("ÚLTIMO DÍA NORMALIZADO POR FUENTE"))
+        self._latest_normalized = QLabel()
+        self._latest_normalized.setObjectName("NewsFieldLabel")
+        self._latest_normalized.setWordWrap(True)
+        self._latest_normalized.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        body.addWidget(self._latest_normalized)
+        self._normal_resume = self._checkbox("DESDE EL ÚLTIMO DÍA NORMALIZADO")
+        self._normal_resume.setToolTip(
+            "Incluye el último día de cada fuente. Sin fecha previa o con la casilla "
+            "desmarcada, procesa todo el historial."
+        )
+        body.addWidget(self._normal_resume)
+        for control in (self._normal_biobio, self._normal_mostrador, self._normal_overwrite):
+            control.toggled.connect(self._refresh_latest_normalized)
+        for field in (self._normal_input, self._normal_output):
+            field.textChanged.connect(self._refresh_latest_normalized)
+        self._refresh_latest_normalized()
         body.addStretch(1)
         self._normal_button = self._primary_button("▶  EJECUTAR NORMALIZACION")
         self._normal_button.clicked.connect(self._run_normalization)
@@ -192,14 +208,26 @@ class NewsEnrichmentView(QWidget):
         body.addWidget(self._script_label("06_enriquecer_noticias.py"))
         return panel
 
+    def _refresh_latest_normalized(self) -> None:
+        field = self._normal_input if self._normal_overwrite.isChecked() else self._normal_output
+        selected = [source for source, control in (
+            ("biobio", self._normal_biobio), ("mostrador", self._normal_mostrador),
+        ) if control.isChecked()]
+        self._normal_dates = self._show_latest(
+            self._latest_normalized, field.text().strip(), selected, "text_normalized", "normalizados"
+        )
+
     def _refresh_latest_enriched(self) -> None:
-        output_name = self._enrich_output.text().strip()
-        selected = self._sources.currentIndex()
-        lines = []
-        paths = []
-        for index, (source, title) in enumerate((("biobio", "BioBio"), ("mostrador", "El Mostrador")), 1):
-            if selected not in (0, index):
-                continue
+        selected = (["biobio", "mostrador"], ["biobio"], ["mostrador"])[self._sources.currentIndex()]
+        self._show_latest(self._latest_enriched, self._enrich_output.text().strip(),
+                          selected, "features_enriched", "enriquecidos")
+
+    @staticmethod
+    def _show_latest(label: QLabel, output_name: str, selected: list[str],
+                     flag: str, description: str) -> dict[str, date]:
+        lines, paths, dates = [], [], {}
+        for source in selected:
+            title = "BioBio" if source == "biobio" else "El Mostrador"
             candidates = []
             source_dir = PROJECT_ROOT / source
             if output_name and Path(output_name).name == output_name and source_dir.is_dir():
@@ -211,25 +239,28 @@ class NewsEnrichmentView(QWidget):
                     output = day_dir / output_name
                     if output.is_file():
                         candidates.append((day, output))
-            latest = None
             for day, output in sorted(candidates, reverse=True):
                 try:
                     payload = json.loads(output.read_text(encoding="utf-8"))
                     if (isinstance(payload, dict)
                             and isinstance(payload.get("metadata"), dict)
-                            and payload["metadata"].get("features_enriched") is True
-                            and isinstance(payload.get("articles"), list)):
-                        latest = day
+                            and payload["metadata"].get(flag) is True
+                            and isinstance(payload.get("articles"), list)
+                            and payload["articles"]):
+                        dates[source] = day
                         paths.append(str(output))
                         break
                 except (OSError, ValueError):
                     continue
-            lines.append(f"{title}: {latest.strftime('%d-%m-%Y') if latest else 'Sin archivos enriquecidos'}")
-        self._latest_enriched.setText("\n".join(lines))
-        self._latest_enriched.setToolTip("\n".join(paths))
+            value = dates[source].strftime("%d-%m-%Y") if source in dates else f"Sin archivos {description}"
+            lines.append(f"{title}: {value}")
+        label.setText("\n".join(lines) or "Selecciona una fuente")
+        label.setToolTip("\n".join(paths))
+        return dates
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._refresh_latest_normalized()
         self._refresh_latest_enriched()
         self._refresh_latest_cmf()
 
@@ -293,6 +324,7 @@ class NewsEnrichmentView(QWidget):
         self._cmf_code = self._line_edit("")
         self._cmf_code.setPlaceholderText("Escribe el código de la imagen")
         self._cmf_code.setEnabled(False)
+        self._cmf_code.textChanged.connect(self._uppercase_captcha)
         self._cmf_code.returnPressed.connect(self._send_cmf_captcha)
         body.addWidget(self._cmf_code)
         self._cmf_send = self._secondary_button("ENVIAR CAPTCHA")
@@ -333,6 +365,12 @@ class NewsEnrichmentView(QWidget):
             self._append_console(f"[WARN] {exc}\n")
             return
         self._start_process("CMF", PROJECT_ROOT / "08_descarga_fondos_mutuos.py", args)
+
+    def _uppercase_captcha(self, text: str) -> None:
+        if text != text.upper():
+            cursor = self._cmf_code.cursorPosition()
+            self._cmf_code.setText(text.upper())
+            self._cmf_code.setCursorPosition(len(text[:cursor].upper()))
 
     def _send_cmf_captcha(self) -> None:
         code = self._cmf_code.text().strip()
@@ -391,6 +429,10 @@ class NewsEnrichmentView(QWidget):
         input_name = self._file_name(self._normal_input)
         args = ["--base-dir", str(PROJECT_ROOT), "--media", *sources,
                 "--input-name", input_name, "--progress-json"]
+        if self._normal_resume.isChecked():
+            self._refresh_latest_normalized()
+            for source, day in self._normal_dates.items():
+                args.extend(["--desde-fuente", f"{source}={day.isoformat()}"])
         if not self._normal_overwrite.isChecked():
             output_name = self._file_name(self._normal_output)
             if input_name == output_name:
@@ -471,7 +513,7 @@ class NewsEnrichmentView(QWidget):
         self._stop.setEnabled(running)
         for control in (
             self._normal_biobio, self._normal_mostrador, self._normal_input,
-            self._normal_overwrite, self._date_from, self._date_to, self._sources,
+            self._normal_overwrite, self._normal_resume, self._date_from, self._date_to, self._sources,
             self._workers, self._dictionary_version, self._use_candidates,
             self._enrich_overwrite, self._enrich_input, self._enrich_output,
         ):
@@ -541,6 +583,7 @@ class NewsEnrichmentView(QWidget):
         self._active_step = None
         self._stopping = False
         self._set_running(False)
+        self._refresh_latest_normalized()
         self._refresh_latest_enriched()
         self._refresh_latest_cmf()
 

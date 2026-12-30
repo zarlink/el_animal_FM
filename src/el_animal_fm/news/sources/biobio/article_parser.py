@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from functools import partial
-from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -603,19 +602,10 @@ def infer_source_attribution(body_text: str, article_type: str) -> tuple[str, bo
     return source_attribution, is_agency_content, is_staff_writer, is_external_columnist
 
 
-def save_raw_html(raw_html_dir: Path, url: str, html: str) -> str:
-    return article_html.save_raw_html(
-        raw_html_dir,
-        url,
-        html,
-        get_slug_value=get_slug,
-    )
-
 
 def extract_article(
     session: requests.Session,
     discovered: DiscoveredUrl,
-    raw_html_dir: Path,
 ) -> dict[str, Any]:
     url = discovered.url
     parse_errors: list[str] = []
@@ -651,7 +641,6 @@ def extract_article(
             },
         }
 
-    html_raw_path = save_raw_html(raw_html_dir, url, html)
 
     soup = soup_from_html(html)
     json_ld_items = parse_json_ld(soup)
@@ -804,7 +793,7 @@ def extract_article(
         "content_type": content_type,
         "downloaded_from_sitemap": discovered.discovered_from_sitemap,
         "downloaded_from_feed": discovered.discovered_from_feed,
-        "html_raw_path": html_raw_path,
+        "html_raw_path": "",
         "parser_version": PARSER_VERSION,
         "parse_success": len(parse_errors) == 0,
         "parse_errors": parse_errors,

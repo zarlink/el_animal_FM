@@ -169,11 +169,9 @@ def scrape_single_day(
     preloaded: dict[str, DiscoveredUrl] | None = None,
 ) -> dict[str, Any]:
     day_dir = common_storage.get_day_dir(options.base_dir, adapter.source_folder, target)
-    raw_html_dir = day_dir / "html"
     output_path = common_storage.get_day_output_path(options.base_dir, adapter.source_folder, target)
 
     day_dir.mkdir(parents=True, exist_ok=True)
-    raw_html_dir.mkdir(parents=True, exist_ok=True)
 
     _, existing_articles, existing_urls = common_storage.load_existing_day_payload(
         output_path,
@@ -217,7 +215,7 @@ def scrape_single_day(
 
     def worker(index: int, url: str) -> tuple[int, dict[str, Any]]:
         local_session = create_session()
-        article = adapter.extract_article(local_session, discoveries[url], raw_html_dir)
+        article = adapter.extract_article(local_session, discoveries[url])
         return index, article
 
     if options.article_workers <= 1:

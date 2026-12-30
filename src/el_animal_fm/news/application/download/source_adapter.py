@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from pathlib import Path
 from typing import Any, Callable
 
 import requests
@@ -27,7 +26,7 @@ class NewsSourceAdapter:
     payload_normalizer: Callable[[Any], Any]
     normalize_url: Callable[[str], str]
     discover_article_urls: Callable[..., dict[str, DiscoveredUrl]]
-    extract_article: Callable[[requests.Session, DiscoveredUrl, Path], dict[str, Any]]
+    extract_article: Callable[[requests.Session, DiscoveredUrl], dict[str, Any]]
     build_error_article: Callable[[DiscoveredUrl, Exception], dict[str, Any]]
     preload_range: Callable[[requests.Session, list[date], int], PreloadByDate] | None = None
 

@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from functools import partial
-from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -807,14 +806,6 @@ def infer_source_attribution_and_agency(body_text: str, image_credit: str, autho
     }
 
 
-def save_raw_html(raw_html_dir: Path, url: str, html: str) -> str:
-    return article_html.save_raw_html(
-        raw_html_dir,
-        url,
-        html,
-        get_slug_value=get_slug,
-    )
-
 
 def build_empty_error_article(
     discovered: DiscoveredUrl,
@@ -852,7 +843,6 @@ def build_empty_error_article(
 def extract_article(
     session: requests.Session,
     discovered: DiscoveredUrl,
-    raw_html_dir: Path,
 ) -> dict[str, Any]:
     url = discovered.url
     parse_errors: list[str] = []
@@ -874,7 +864,6 @@ def extract_article(
             error=f"download_error: {exc}",
         )
 
-    html_raw_path = save_raw_html(raw_html_dir, url, html)
 
     soup = soup_from_html(html)
     json_ld_items = parse_json_ld(soup)
@@ -1112,7 +1101,7 @@ def extract_article(
         "downloaded_from_feed": discovered.discovered_from_feed,
         "downloaded_from_dia_page": discovered.discovered_from_dia_page,
         "downloaded_from_categoria_dia": discovered.discovered_from_categoria_dia,
-        "html_raw_path": html_raw_path,
+        "html_raw_path": "",
         "parser_version": PARSER_VERSION,
         "parse_success": len(parse_errors) == 0,
         "parse_errors": parse_errors,

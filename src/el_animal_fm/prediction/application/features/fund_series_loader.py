@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import json
+import sqlite3
+from contextlib import closing
 from datetime import date
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from el_animal_fm.prediction.application.config.prediction_config import FUND_CONFIG
+from el_animal_fm.prediction.application.config.prediction_config import FUND_CONFIG, FUND_DATA_SOURCE
 from el_animal_fm.prediction.application.shared.prediction_utils import safe_float
-from el_animal_fm.prediction.infrastructure.output_paths import DOWNLOADS_DIR
+from el_animal_fm.prediction.infrastructure.output_paths import DATABASE_PATH, DOWNLOADS_DIR
 
 def discover_fund_files(fund_key: str) -> list[Path]:
     config = FUND_CONFIG[fund_key]
@@ -50,7 +53,7 @@ def choose_series(df: pd.DataFrame, fund_key: str) -> str:
 
     raise RuntimeError(f"No se pudo escoger serie para {fund_key}. Disponibles: {available}")
 
-def load_fund_data(fund_key: str, start: date, end: date) -> tuple[pd.DataFrame, str]:
+def _load_txt(fund_key: str) -> tuple[pd.DataFrame, str]:
     cfg = FUND_CONFIG[fund_key]
     run_fm = str(cfg["run_fm"])
     files = discover_fund_files(fund_key)
@@ -77,7 +80,54 @@ def load_fund_data(fund_key: str, start: date, end: date) -> tuple[pd.DataFrame,
     df = pd.concat(frames, ignore_index=True).drop_duplicates()
     serie = choose_series(df, fund_key)
 
-    df = df[df["SERIE"].astype(str) == serie].copy()
+    return df[df["SERIE"].astype(str) == serie].copy(), serie
+
+
+def _load_sqlite(fund_key: str, start: date, end: date) -> tuple[pd.DataFrame, str]:
+    run = str(FUND_CONFIG[fund_key]["run_fm"])
+    try:
+        with closing(sqlite3.connect(DATABASE_PATH.as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("BEGIN")
+            # Elegir sobre el historial completo, igual que el lector TXT.
+            disponibles = {r[0] for r in db.execute(
+                "SELECT DISTINCT serie FROM valores_cuota WHERE run_fm=?", (run,)
+            )}
+            if not disponibles:
+                raise RuntimeError(f"Sin datos SQLite para RUN_FM={run}. Ejecuta 17_migrar_valores_cuota.py")
+            serie = next((s for s in FUND_CONFIG[fund_key]["preferred_series"] if s in disponibles), None)
+            if serie is None:
+                patrimonio = pd.read_sql_query("""
+                    SELECT serie AS SERIE, json_extract(datos_json, '$.PATRIMONIO_NETO') AS PATRIMONIO_NETO
+                    FROM valores_cuota WHERE run_fm=?
+                """, db, params=(run,))
+                serie = choose_series(patrimonio, fund_key)
+            filas = db.execute("""
+                SELECT fecha, valor_cuota_exacto, datos_json FROM valores_cuota
+                WHERE run_fm=? AND serie=? AND fecha BETWEEN ? AND ? ORDER BY fecha
+            """, (run, serie, start.isoformat(), end.isoformat()))
+            # Conservar los campos CMF adicionales y el orden de columnas del informe.
+            registros = []
+            for fecha, valor, datos in filas:
+                registro = json.loads(datos)
+                registro.update(RUN_FM=run, SERIE=serie, FECHA_INF=fecha.replace("-", ""), VALOR_CUOTA=valor)
+                registros.append(registro)
+            df = pd.DataFrame.from_records(registros)
+    except (sqlite3.Error, pd.errors.DatabaseError) as exc:
+        raise RuntimeError(f"Error al consultar {DATABASE_PATH}. Verifica la migración 17. {exc}") from exc
+    if df.empty:
+        raise RuntimeError(f"Sin cuotas para {fund_key}, serie {serie}, entre {start} y {end}")
+    return df.replace("", np.nan), serie
+
+
+def load_fund_data(fund_key: str, start: date, end: date, *, source: str | None = None) -> tuple[pd.DataFrame, str]:
+    origen = FUND_DATA_SOURCE if source is None else source
+    if origen == "sqlite":
+        df, serie = _load_sqlite(fund_key, start, end)
+    elif origen == "txt":
+        df, serie = _load_txt(fund_key)
+    else:
+        raise ValueError(f"FUND_DATA_SOURCE debe ser sqlite o txt. Se recibió {origen!r}")
+
     df["date"] = pd.to_datetime(df["FECHA_INF"], format="%Y%m%d", errors="coerce")
     df = df.dropna(subset=["date"])
     df = df[(df["date"] >= pd.Timestamp(start)) & (df["date"] <= pd.Timestamp(end))].copy()
@@ -95,5 +145,5 @@ def load_fund_data(fund_key: str, start: date, end: date) -> tuple[pd.DataFrame,
     df["valor_cuota"] = df["VALOR_CUOTA"].astype(float)
     df = df[df["valor_cuota"].notna() & (df["valor_cuota"] > 0)].copy()
 
-    print(f"  {fund_key}: {len(df)} filas, serie={serie}")
+    print(f"  [{origen}] {fund_key}: {len(df)} filas, serie={serie}")
     return df, serie

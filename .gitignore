@@ -1,3 +1,10 @@
 .idea/
 __pycache__/
 **/__pycache__/
+.dictionary_cache/
+
+# SQLite
+/database/*.db
+/database/*.db-wal
+/database/*.db-shm
+/database/*.db-journal

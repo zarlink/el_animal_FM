@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import sqlite3
 import sys
 from datetime import date
 from pathlib import Path
@@ -21,6 +23,7 @@ from el_animal_fm.funds.infrastructure.cmf_captcha import (
     validate_captcha,
 )
 from el_animal_fm.funds.infrastructure.cmf_client import load_initial_form
+from el_animal_fm.funds.infrastructure.cmf_sqlite import importar_cuotas
 from el_animal_fm.funds.infrastructure.cmf_storage import (
     expected_output_path,
     save_response_as_file,
@@ -55,16 +58,29 @@ def download_one_range(
     print(f"Fecha término: {end_str}")
     print("=" * 72)
 
-    if skip_existing and expected_path.exists() and expected_path.stat().st_size > 0:
-        print(f"Archivo ya existe. Se omite: {expected_path}")
-        return {
+    def registrar(ruta: Path, estado: str) -> dict[str, str]:
+        resultado = {
             "fund_key": fund.key,
             "fund_code": fund.code,
             "fund_label": fund.label,
             "range": f"{start_str} - {end_str}",
-            "status": "skipped_existing",
-            "output_path": str(expected_path),
+            "status": estado,
+            "output_path": str(ruta),
         }
+        try:
+            base = download_dir.parent / "database/el_animal.db"
+            filas, nuevas = importar_cuotas(base, [(ruta, str(fund.code))])
+        except (OSError, ValueError, sqlite3.Error, csv.Error) as exc:
+            print(f"Error al importar {ruta} en SQLite — {exc}. Se conserva el TXT.", flush=True)
+            resultado.update(status="sqlite_error", error=str(exc))
+        else:
+            print(f"SQLite — {filas} observaciones leídas, {nuevas} nuevas", flush=True)
+            resultado.update(rows_read=str(filas), rows_inserted=str(nuevas))
+        return resultado
+
+    if skip_existing and expected_path.exists() and expected_path.stat().st_size > 0:
+        print(f"Se reutiliza el archivo existente — {expected_path}")
+        return registrar(expected_path, "skipped_existing")
 
     session, soup, form = load_initial_form()
     captcha_url = find_captcha_image_url(soup, form)
@@ -128,11 +144,4 @@ def download_one_range(
     print("Descarga completada correctamente.")
     print(f"Archivo guardado en: {output_path}")
 
-    return {
-        "fund_key": fund.key,
-        "fund_code": fund.code,
-        "fund_label": fund.label,
-        "range": f"{start_str} - {end_str}",
-        "status": "downloaded",
-        "output_path": str(output_path),
-    }
+    return registrar(output_path, "downloaded")

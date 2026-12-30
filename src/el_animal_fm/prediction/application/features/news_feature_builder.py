@@ -14,6 +14,8 @@ from el_animal_fm.prediction.application.shared.prediction_utils import (
     folder_to_date,
     safe_float,
 )
+from el_animal_fm.prediction.application.config.prediction_config import NEWS_DATA_SOURCE
+from el_animal_fm.prediction.infrastructure.enriched_news import enriched_days, open_news_database
 from el_animal_fm.prediction.infrastructure.output_paths import NEWS_FILE_NAME, NEWS_SOURCES
 
 def parse_article_publication_time(article: dict[str, Any]) -> time | None:
@@ -159,7 +161,10 @@ def aggregate_news_file(
         print(f"[WARN] No se pudo leer JSON de noticias {file_path}: {exc}")
         return {"news_count": 0.0}
 
-    articles = payload.get("articles", [])
+    return aggregate_articles(payload.get("articles", []), source, max_publication_time)
+
+
+def aggregate_articles(articles, source, max_publication_time=None) -> dict[str, float]:
 
     if not isinstance(articles, list) or not articles:
         return {"news_count": 0.0, f"news_count_{source}": 0.0}
@@ -194,18 +199,29 @@ def load_news_daily_matrix(
 ) -> pd.DataFrame:
     rows: list[dict[str, Any]] = []
 
-    for source, source_dir in NEWS_SOURCES.items():
-        files = discover_news_files(source_dir, start, end)
-        print(f"  {source} ({label}): {len(files)} archivos encontrados")
-
-        for day, path, source_name in files:
-            r = aggregate_news_file(
-                path,
-                source_name,
-                max_publication_time=max_publication_time,
+    if NEWS_DATA_SOURCE == "sqlite":
+        with open_news_database() as db:
+            for source in NEWS_SOURCES:
+                count = 0
+                for day, articles in enriched_days(db, source, start, end):
+                    count += len(articles)
+                    row = aggregate_articles(articles, source, max_publication_time)
+                    rows.append(dict(row, date=pd.Timestamp(day)))
+                print(f"  [sqlite] {source} ({label}) — {count} noticias antes del corte")
+        if not rows:
+            raise RuntimeError(
+                f"Sin noticias enriquecidas en SQLite entre {start} y {end}. "
+                "Revisa las fechas o ejecuta 16_migrar_noticias.py."
             )
-            r["date"] = pd.Timestamp(day)
-            rows.append(r)
+    elif NEWS_DATA_SOURCE == "txt":
+        for source, source_dir in NEWS_SOURCES.items():
+            files = discover_news_files(source_dir, start, end)
+            print(f"  [txt] {source} ({label}) — {len(files)} archivos encontrados")
+            for day, path, source_name in files:
+                row = aggregate_news_file(path, source_name, max_publication_time)
+                rows.append(dict(row, date=pd.Timestamp(day)))
+    else:
+        raise ValueError(f"NEWS_DATA_SOURCE debe ser sqlite o txt. Se recibió {NEWS_DATA_SOURCE!r}")
 
     index = pd.date_range(start=start, end=end, freq="D")
 
